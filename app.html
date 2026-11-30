@@ -1471,6 +1471,21 @@ blockquote.reim-beispiel * {
   .lowercase-jump { width: calc(100% - 2px); justify-content: center; padding: 8px 10px; }
 }
 </style>
+<style id="zusammensetzungen-layout">
+/* Trenner und Markierung für Reimgruppen mit Zusammensetzungen (ab 2.53). */
+.compound-divider {
+  margin: 34px 0 6px;
+  padding: 12px 2px 0;
+  border-top: 2px solid #e87527;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  scroll-margin-top: 90px;
+}
+.compound-divider strong { color: #e87527; font-size: 1.15rem; }
+.compound-divider span { color: rgba(255, 255, 255, .78); font-size: .85rem; }
+.word-card.compound-word { border-color: #e87527 !important; }
+</style>
 </head>
 <body>
   <div class="container">
@@ -4952,7 +4967,7 @@ UZIEREND;induzierend;obduzierend;produzierend;reduzierend;reproduzierend`;
     }
 
 
-    function updateGroupOverview(groups) {
+    function updateGroupOverview(groups, ersteZusammensetzung, suchwort) {
       const overview = document.getElementById('groupOverview');
       const statusBar = document.querySelector('.status-bar');
       if (!overview || !statusBar) return;
@@ -4961,16 +4976,32 @@ UZIEREND;induzierend;obduzierend;produzierend;reduzierend;reproduzierend`;
       statusBar.classList.remove('has-overview');
       if (!groups || groups.length < 2) return;
 
-      // Nur ein Link zur zweiten gefundenen Reimgruppe anzeigen.
-      const link = document.createElement('a');
-      link.href = '#rhyme-group-2';
-      link.textContent = 'Zur 2. Reimgruppe: -' + groups[1].name.toLocaleLowerCase('de');
-      link.addEventListener('click', function (event) {
-        event.preventDefault();
-        const target = document.getElementById('rhyme-group-2');
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-      overview.appendChild(link);
+      const mitZusammensetzungen = typeof ersteZusammensetzung === 'number' && ersteZusammensetzung >= 0;
+      const anzahlDirekt = mitZusammensetzungen ? ersteZusammensetzung : groups.length;
+
+      function neuerLink(zielId, text) {
+        const link = document.createElement('a');
+        link.href = '#' + zielId;
+        link.textContent = text;
+        link.addEventListener('click', function (event) {
+          event.preventDefault();
+          const target = document.getElementById(zielId);
+          if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+        overview.appendChild(link);
+      }
+
+      // Link zur zweiten Reimgruppe des Suchworts selbst.
+      if (anzahlDirekt >= 2) {
+        neuerLink('rhyme-group-2', 'Zur 2. Reimgruppe: -' + groups[1].name.toLocaleLowerCase('de'));
+      }
+      // Link zu den Reimgruppen mit Zusammensetzungen.
+      if (mitZusammensetzungen) {
+        const anzahl = groups.length - ersteZusammensetzung;
+        neuerLink('zusammensetzungen',
+          `Zu den Zusammensetzungen auf -${suchwort} (${anzahl} ${anzahl === 1 ? 'Reimgruppe' : 'Reimgruppen'})`);
+      }
+      if (!overview.children.length) return;
       overview.classList.add('has-links');
       statusBar.classList.add('has-overview');
     }
@@ -5004,6 +5035,31 @@ UZIEREND;induzierend;obduzierend;produzierend;reduzierend;reproduzierend`;
         if (sizeDiff !== 0) return sizeDiff;
         return a.name.localeCompare(b.name, 'de');
       });
+      return gruppen;
+    }
+
+    // Zusammensetzungen: Wird z. B. „Platz“ gesucht, sollen auch Reimgruppen
+    // erscheinen, die Wörter wie „Bauplatz“ oder „Festplatz“ enthalten.
+    // Vor dem Suchwort müssen mindestens 2 Buchstaben stehen, damit z. B.
+    // „Rad“ nicht „Grad“ findet. Kurze Suchwörter (unter 3 Buchstaben)
+    // werden nicht als Wortende gesucht.
+    const ZUSAMMENSETZUNG_MIN_SUCHWORT = 3;
+    const ZUSAMMENSETZUNG_MIN_VORSATZ = 2;
+
+    function istZusammensetzungMit(word, suchwort) {
+      const kern = kernwort(word);
+      return kern.length - suchwort.length >= ZUSAMMENSETZUNG_MIN_VORSATZ &&
+        kern.endsWith(suchwort);
+    }
+
+    function sucheZusammensetzungen(suchwort, bereitsGefunden) {
+      if (suchwort.length < ZUSAMMENSETZUNG_MIN_SUCHWORT || /\s/u.test(suchwort)) return [];
+      const vorhanden = new Set(bereitsGefunden);
+      const gruppen = rhymeGroups.filter(group =>
+        !vorhanden.has(group) &&
+        group.words.some(word => istZusammensetzungMit(word, suchwort))
+      );
+      gruppen.sort((a, b) => a.name.localeCompare(b.name, 'de'));
       return gruppen;
     }
 
@@ -5054,6 +5110,8 @@ UZIEREND;induzierend;obduzierend;produzierend;reduzierend;reproduzierend`;
         });
       }
 
+      const exakterWorttreffer = selectedGroups.length > 0;
+
       // 2. Falls kein Wort gefunden wurde: exakte Reimgruppe suchen.
       if (selectedGroups.length === 0) {
         selectedGroups = rhymeGroups.filter(group =>
@@ -5068,7 +5126,20 @@ UZIEREND;induzierend;obduzierend;produzierend;reduzierend;reproduzierend`;
         selectedGroups = sucheUeberLetztesWort(normalizedWordInput);
       }
 
-      updateGroupOverview(selectedGroups);
+      // 4. Zusammensetzungen: Wurde das Suchwort als eigenes Wort gefunden
+      // (z. B. „Platz“ unter -atz), zusätzlich alle anderen Reimgruppen
+      // anzeigen, die Wörter mit dieser Endung enthalten
+      // (z. B. „Bauplatz“ unter -auplatz, „Festplatz“ unter -estplatz).
+      let ersteZusammensetzung = -1;
+      if (exakterWorttreffer) {
+        const weitere = sucheZusammensetzungen(normalizedWordInput, selectedGroups);
+        if (weitere.length) {
+          ersteZusammensetzung = selectedGroups.length;
+          selectedGroups = selectedGroups.concat(weitere);
+        }
+      }
+
+      updateGroupOverview(selectedGroups, ersteZusammensetzung, normalizedWordInput);
 
       if (selectedGroups.length === 0) {
         status.innerText = `Keine Treffer für „${rawInput}“`;
@@ -5109,6 +5180,20 @@ UZIEREND;induzierend;obduzierend;produzierend;reduzierend;reproduzierend`;
           uppercaseWords.sort(compareByEnding);
         }
 
+        const istZusammensetzungsGruppe =
+          ersteZusammensetzung >= 0 && groupIndex >= ersteZusammensetzung;
+
+        if (groupIndex === ersteZusammensetzung) {
+          const anzahl = selectedGroups.length - ersteZusammensetzung;
+          const trenner = document.createElement('div');
+          trenner.className = 'compound-divider';
+          trenner.id = 'zusammensetzungen';
+          trenner.innerHTML =
+            `<strong>Zusammensetzungen auf -${escapeHtml(normalizedWordInput)}</strong>` +
+            `<span>${anzahl.toLocaleString('de-DE')} weitere ${anzahl === 1 ? 'Reimgruppe' : 'Reimgruppen'} mit Wörtern, die auf „${escapeHtml(rawInput)}“ enden</span>`;
+          container.appendChild(trenner);
+        }
+
         const section = document.createElement('section');
         section.className = 'group-result';
         section.id = 'rhyme-group-' + (groupIndex + 1);
@@ -5141,6 +5226,8 @@ UZIEREND;induzierend;obduzierend;produzierend;reduzierend;reproduzierend`;
           if (normalizeWord(wordWithoutNote(word), ignoreCase) === normalizedInput) {
             card.classList.add('search-word');
             card.setAttribute('aria-label', `${word}, gesuchtes Wort`);
+          } else if (istZusammensetzungsGruppe && istZusammensetzungMit(word, normalizedWordInput)) {
+            card.classList.add('compound-word');
           }
 
           if (word.length >= 24) {
@@ -5173,8 +5260,9 @@ UZIEREND;induzierend;obduzierend;produzierend;reduzierend;reproduzierend`;
         status.innerText =
           `1 Reimgruppe gefunden · ${totalWords.toLocaleString('de-DE')} Reimwörter`;
       } else {
-        status.innerText =
-          `${selectedGroups.length.toLocaleString('de-DE')} Reimgruppen für „${rawInput}“ gefunden`;
+        status.innerText = ersteZusammensetzung >= 0
+          ? `${selectedGroups.length.toLocaleString('de-DE')} Reimgruppen für „${rawInput}“ gefunden (davon ${(selectedGroups.length - ersteZusammensetzung).toLocaleString('de-DE')} mit Zusammensetzungen)`
+          : `${selectedGroups.length.toLocaleString('de-DE')} Reimgruppen für „${rawInput}“ gefunden`;
       }
     }
 
